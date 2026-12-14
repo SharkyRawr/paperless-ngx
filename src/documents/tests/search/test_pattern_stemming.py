@@ -127,17 +127,18 @@ class TestPrefixStemming:
         GIVEN:
             - The same indexed document, storing "electricity" as "electr"
         WHEN:
-            - "electricity*", "electricit*" and "electr*" are each queried
+            - "electricity*", "electricit*", "electri*" and "electr*" are queried
         THEN:
             - "electricity*" matches through its stem "electr", whereas
-              "electricit*" matches nothing: its literal run stays
-              "electricit", which is not a prefix of the stored term.
+              "electricit*" and "electri*" both extend past the stored
+              stem and match nothing.
               The alternatives widen recall without turning
               a wildcard into a prefix search over the original text.
               usage.md tells a reader whose `electricit*` finds nothing to
               shorten it to `electr*`, which matches
         """
         assert matched_ids("electricity*") == {indexed_doc.id}
+        assert matched_ids("electri*") == set()
         assert matched_ids("electricit*") == set()
         assert matched_ids("electr*") == {indexed_doc.id}
 

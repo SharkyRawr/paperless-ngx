@@ -416,6 +416,44 @@ class TestMail(
             1,
         )
 
+    def test_handle_message_everything_scope_single_row(self) -> None:
+        """
+        GIVEN:
+            - A rule consuming the eml and attachments, and a mail with or
+              without attachments
+        WHEN:
+            - The mail is handled and its queued mail action is applied
+        THEN:
+            - The eml and attachments are queued together in one call
+            - Exactly one ProcessedMail row exists and it is not
+              PROCESSED_WO_CONSUMPTION
+        """
+        rule = MailRule.objects.create(
+            account=MailAccount.objects.create(
+                name="test",
+                imap_server="",
+                username="admin",
+                password="secret",
+            ),
+            consumption_scope=MailRule.ConsumptionScope.EVERYTHING,
+        )
+
+        for attachments in (0, 2):
+            with self.subTest(attachments=attachments):
+                self.mailMocker._queue_consumption_tasks_mock.reset_mock()
+                message = self.mailMocker.messageBuilder.create_message(
+                    subject=f"{attachments} attachments",
+                    attachments=attachments,
+                )
+
+                result = self.mail_account_handler._handle_message(message, rule)
+                self.mailMocker.apply_mail_actions()
+
+                self.assertEqual(result, 1 + attachments)
+                self.mailMocker._queue_consumption_tasks_mock.assert_called_once()
+                processed = ProcessedMail.objects.get(rule=rule, uid=message.uid)
+                self.assertEqual(processed.status, "SUCCESS")
+
     def test_handle_empty_message_long_subject(self) -> None:
         """
         GIVEN:
@@ -2389,3 +2427,38 @@ class TestMailRuleAPI(APITestCase):
             "action parameter is required",
             str(response.data["non_field_errors"]),
         )
+
+        response = self.client.post(
+            self.url,
+            {**data, "action_parameter": ""},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_mail_rule_blank_action_parameter_round_trips(self) -> None:
+        """
+        GIVEN:
+            - A rule created without an action_parameter
+        WHEN:
+            - The returned rule is sent back unchanged with PUT
+        THEN:
+            - The update succeeds and the parameter stays blank
+        """
+        created = self.client.post(
+            self.url,
+            {
+                "name": "Test Rule",
+                "account": self.account.pk,
+                "action": MailRule.MailAction.FLAG,
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+
+        updated = self.client.put(
+            f"{self.url}{created.data['id']}/",
+            created.data,
+            format="json",
+        )
+        self.assertEqual(updated.status_code, status.HTTP_200_OK)
+        self.assertEqual(updated.data["action_parameter"], "")
